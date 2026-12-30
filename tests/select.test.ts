@@ -1198,6 +1198,31 @@ describe("SELECT builder", () => {
         )
       })
 
+      it("postgres flavour (array indexes and quoted keys)", () => {
+        const pgSquel = squel.useFlavour("postgres")
+        const extract = (path: string) =>
+          pgSquel
+            .select()
+            .field(pgSquel.jsonExtract("profile", path), "v")
+            .from("users")
+            .toString()
+        expect(extract("$.tags[0]")).toBe(
+          "SELECT profile->'tags'->>0 AS v FROM users",
+        )
+        expect(extract("$.items[1].x")).toBe(
+          "SELECT profile->'items'->1->>'x' AS v FROM users",
+        )
+        expect(extract('$."a b"')).toBe(
+          "SELECT profile->>'a b' AS v FROM users",
+        )
+        expect(extract("$[0].name")).toBe(
+          "SELECT profile->0->>'name' AS v FROM users",
+        )
+        expect(extract("$.tags[-1]")).toBe(
+          "SELECT profile->'tags'->>-1 AS v FROM users",
+        )
+      })
+
       it("mssql flavour", () => {
         const mssqlSquel = squel.useFlavour("mssql")
         const query = mssqlSquel
