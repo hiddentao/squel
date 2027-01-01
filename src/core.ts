@@ -786,24 +786,74 @@ function _buildSquel(flavour: Flavour | null = null): Squel {
         fieldStr = this._formatFieldName(this._field)
       }
 
-      let cleanPath = this._path
-      if (cleanPath.startsWith("$")) {
-        cleanPath = cleanPath.slice(1)
-      }
-      if (cleanPath.startsWith(".")) {
-        cleanPath = cleanPath.slice(1)
-      }
-      const parts = cleanPath.split(".").filter(Boolean)
-
       let sql = ""
       if (flavour === "postgres") {
+        // Parse $.a[0]."b c" style paths into key/index segments so array
+        // indexes and quoted keys are not treated as literal key names.
+        const parts: (string | number)[] = []
+        let rest = this._path.startsWith("$") ? this._path.slice(1) : this._path
+        const readQuoted = (s: string): [string, string] => {
+          let key = ""
+          let i = 1
+          while (i < s.length && s[i] !== '"') {
+            if (s[i] === "\\" && i + 1 < s.length) {
+              i++
+            }
+            key += s[i]
+            i++
+          }
+          return [key, s.slice(i + 1)]
+        }
+        while (rest.length > 0) {
+          if (rest.startsWith(".")) {
+            rest = rest.slice(1)
+            if (rest.startsWith('"')) {
+              const [key, tail] = readQuoted(rest)
+              parts.push(key)
+              rest = tail
+            } else {
+              const match = rest.match(/^[^.[]+/)
+              if (!match) {
+                break
+              }
+              parts.push(match[0])
+              rest = rest.slice(match[0].length)
+            }
+          } else if (rest.startsWith("[")) {
+            const end = rest.indexOf("]")
+            if (end === -1) {
+              break
+            }
+            const inner = rest.slice(1, end).trim()
+            if (/^-?\d+$/.test(inner)) {
+              parts.push(parseInt(inner, 10))
+            } else if (inner.startsWith('"')) {
+              parts.push(readQuoted(inner)[0])
+            } else if (inner.length > 0) {
+              parts.push(inner)
+            }
+            rest = rest.slice(end + 1)
+          } else {
+            const match = rest.match(/^[^.[]+/)
+            if (!match) {
+              break
+            }
+            parts.push(match[0])
+            rest = rest.slice(match[0].length)
+          }
+        }
+
         if (parts.length === 0) {
           sql = fieldStr
         } else {
           sql = fieldStr
           for (let i = 0; i < parts.length; i++) {
             const op = i === parts.length - 1 ? "->>" : "->"
-            sql += `${op}'${parts[i]}'`
+            const part = parts[i]
+            sql +=
+              typeof part === "number"
+                ? `${op}${part}`
+                : `${op}'${part.replace(/'/g, "''")}'`
           }
         }
       } else if (flavour === "mssql") {
